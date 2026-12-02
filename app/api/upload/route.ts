@@ -2,9 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { chunkText } from "@/lib/chunking";
 import { generateEmbedding } from "@/lib/embeddings";
-import { PDFParse } from "pdf-parse";
-
-
+import { getDocumentProxy, extractText } from "unpdf";
 
 export async function POST(request: NextRequest) {
   try {
@@ -32,20 +30,16 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Extract text using pdf-parse v2
+    // Extract PDF text using serverless-compatible UnPDF
     const buffer = Buffer.from(await file.arrayBuffer());
 
-    const parser = new PDFParse({ data: buffer });
+    const pdf = await getDocumentProxy(new Uint8Array(buffer));
 
-    let parsedPdf;
+    const result = await extractText(pdf, {
+      mergePages: true,
+    });
 
-    try {
-      parsedPdf = await parser.getText();
-    } finally {
-      await parser.destroy();
-    }
-
-    const extractedText = parsedPdf.text;
+    const extractedText = result.text;
 
     if (!extractedText.trim()) {
       return NextResponse.json(
@@ -54,7 +48,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Split extracted text into chunks
     const chunks = chunkText(extractedText);
 
     if (chunks.length === 0) {
@@ -64,7 +57,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Generate embeddings
     const documents = [];
 
     for (let i = 0; i < chunks.length; i++) {
@@ -80,7 +72,6 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // Save embeddings to Supabase
     const { data, error } = await supabase
       .from("documents")
       .insert(documents)
@@ -99,7 +90,7 @@ export async function POST(request: NextRequest) {
       success: true,
       message: "PDF processed successfully!",
       filename: file.name,
-      pages: parsedPdf.total,
+      pages: result.totalPages,
       chunks: chunks.length,
       saved: data?.length ?? 0,
     });
@@ -107,13 +98,10 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     console.error("PDF upload error:", error);
 
-    const errorMessage =
-      error instanceof Error ? error.message : String(error);
-
     return NextResponse.json(
       {
         error: "PDF processing failed",
-        details: errorMessage,
+        details: error instanceof Error ? error.message : String(error),
       },
       { status: 500 }
     );

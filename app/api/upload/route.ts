@@ -2,8 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { chunkText } from "@/lib/chunking";
 import { generateEmbedding } from "@/lib/embeddings";
-// @ts-expect-error Import parser directly to bypass package debug entry point
-import pdfParse from "pdf-parse/lib/pdf-parse.js";
+import { PDFParse } from "pdf-parse";
 
 
 
@@ -33,9 +32,19 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Extract text from PDF
+    // Extract text using pdf-parse v2
     const buffer = Buffer.from(await file.arrayBuffer());
-    const parsedPdf = await pdfParse(buffer);
+
+    const parser = new PDFParse({ data: buffer });
+
+    let parsedPdf;
+
+    try {
+      parsedPdf = await parser.getText();
+    } finally {
+      await parser.destroy();
+    }
+
     const extractedText = parsedPdf.text;
 
     if (!extractedText.trim()) {
@@ -79,6 +88,7 @@ export async function POST(request: NextRequest) {
 
     if (error) {
       console.error("Supabase error:", error);
+
       return NextResponse.json(
         { error: "Failed to save document embeddings." },
         { status: 500 }
@@ -89,7 +99,7 @@ export async function POST(request: NextRequest) {
       success: true,
       message: "PDF processed successfully!",
       filename: file.name,
-      pages: parsedPdf.numpages,
+      pages: parsedPdf.total,
       chunks: chunks.length,
       saved: data?.length ?? 0,
     });
